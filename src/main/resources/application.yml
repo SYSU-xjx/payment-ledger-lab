@@ -8,8 +8,16 @@ spring:
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS}
 
+server:
+  address: 127.0.0.1
+
 management:
   endpoints:
     web:
       exposure:
         include: health
+
+mybatis:
+  configuration:
+    map-underscore-to-camel-case: true
+    arg-name-based-constructor-auto-mapping: true

@@ -4,16 +4,24 @@
 
 ## Current Status and Local Run
 
-The repository currently contains a runnable Spring Boot application and local PostgreSQL/Kafka configuration. Transfers, the ledger, message consumption, and reconciliation are planned below but have not been implemented.
+Account creation, local development deposits, same-currency transfers, idempotency keys, ledger reads, and Flyway database migrations are implemented. FX quotes, Kafka Outbox, and reconciliation remain planned work.
 
 Requires Java 17, Maven, and a running Docker daemon. From this directory, run:
 
 ```sh
-docker compose up -d --wait
+docker compose up --wait
 SPRING_PROFILES_ACTIVE=local mvn spring-boot:run
 ```
 
-Check `http://localhost:8080/actuator/health` in another terminal. Run `docker compose down` to stop the dependencies; the PostgreSQL volume is retained. The password in the `local` profile is only for local development. Other environments must provide `DB_URL`, `DB_USER`, `DB_PASSWORD`, and `KAFKA_BOOTSTRAP_SERVERS`. Flyway is configured; the first business-table migration will be added with the account feature.
+Check `http://localhost:8080/actuator/health` in another terminal. Run `docker compose down` to stop the dependencies; the PostgreSQL volume is retained. The password in the `local` profile is only for local development. Other environments must provide `DB_URL`, `DB_USER`, `DB_PASSWORD`, and `KAFKA_BOOTSTRAP_SERVERS`. The API binds to the loopback address, and the development deposit endpoint is registered only with the `local` profile.
+
+Run the PostgreSQL integration tests with:
+
+```sh
+mvn test
+```
+
+Testcontainers starts a temporary PostgreSQL database for the tests.
 
 ## Proposal
 
@@ -45,7 +53,7 @@ For example, converting HKD 100.00 at `1 HKD = 0.13 USD` credits USD 13.00: the 
 | Purpose | Choice | Learning focus |
 | --- | --- | --- |
 | Backend | Java 17, Spring Boot, Maven | Project setup, layering, validation, error handling |
-| Data | PostgreSQL, Flyway | Transactions, row locks, unique constraints, migrations |
+| Data access | MyBatis, PostgreSQL, Flyway | Explicit SQL, transactions, row locks, unique constraints, migrations |
 | Messaging | Kafka, Spring for Apache Kafka | Outbox, at-least-once delivery, duplicate consumption, retries, dead letters |
 | Local runtime | Docker Compose | Start local dependencies consistently |
 | Tests | JUnit 5, Spring Boot Test, Testcontainers | Concurrency and failure tests against real PostgreSQL/Kafka |
@@ -95,14 +103,17 @@ At the end of the day, inspect current accounting state: each successful transfe
 
 | Method and path | Purpose |
 | --- | --- |
-| `POST /accounts` | Create a zero-balance account |
-| `GET /accounts/{id}` | Read account and balance |
-| `GET /accounts/{id}/ledger` | Page through ledger entries |
-| `POST /fx/quotes` | Create a time-limited quote for a cross-currency transfer; return rate, destination amount, and quote ID |
-| `POST /transfers` | Submit a same-currency or cross-currency transfer; include `Idempotency-Key` and, for FX, a quote ID |
-| `GET /transfers/{id}` | Read transfer result |
+| `POST /accounts` | **Implemented:** create a zero-balance HKD, USD, or JPY account |
+| `GET /accounts/{id}` | **Implemented:** read account and balance |
+| `GET /accounts/{id}/ledger` | **Implemented:** page ledger entries, 50 by default and up to 100 |
+| `POST /dev/accounts/{id}/deposits` | **Implemented (local only):** deposit from a development system account with an idempotency key; amount uses minor units |
+| `POST /fx/quotes` | Planned: create a time-limited quote for a cross-currency transfer |
+| `POST /transfers` | **Same-currency version implemented:** include `Idempotency-Key`, source and destination account IDs, currency, and amount in minor units. FX support is planned |
+| `GET /transfers/{id}` | **Implemented:** read transfer result |
 | `POST /reconciliations` | Let an administrator reconcile current accounting state |
 | `GET /reconciliations/{id}` | Read a reconciliation report |
+
+Example: create an account with `POST /accounts` and `{"currency":"HKD"}`; deposit to `POST /dev/accounts/{id}/deposits` with `Idempotency-Key: deposit-001` and `{"amountMinor":10000}`; transfer with `POST /transfers`, `Idempotency-Key: transfer-001`, and `{"fromAccountId":"...","toAccountId":"...","currency":"HKD","amountMinor":2500}`. Insufficient funds return `status: FAILED` with `failureCode: INSUFFICIENT_FUNDS` and create no ledger entries.
 
 The API needs input validation, clear error codes, basic authentication, and account-level access control. Administrator operations are separate from customer operations. Logs must omit credentials and complete sensitive data; secrets must not be committed to the repository.
 

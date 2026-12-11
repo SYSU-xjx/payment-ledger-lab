@@ -4,16 +4,24 @@
 
 ## 当前进度与运行
 
-目前只有可启动的 Spring Boot 工程和 PostgreSQL/Kafka 本地配置；转账、账本、消息消费及对账仍是下文的实施计划。
+已实现账户开户、开发环境入金、同币种转账、幂等键、账本查询和 Flyway 数据库迁移。跨币种报价、Kafka Outbox 和对账仍是后续阶段。
 
 需要 Java 17、Maven 和运行中的 Docker。进入本目录后执行：
 
 ```sh
-docker compose up -d --wait
+docker compose up --wait
 SPRING_PROFILES_ACTIVE=local mvn spring-boot:run
 ```
 
-另开终端访问 `http://localhost:8080/actuator/health` 检查服务。结束时执行 `docker compose down`；PostgreSQL 数据卷会保留。`local` 配置中的密码仅用于本机演示；其他环境需提供 `DB_URL`、`DB_USER`、`DB_PASSWORD` 和 `KAFKA_BOOTSTRAP_SERVERS` 环境变量。Flyway 已接入，首个业务表迁移将在实现账户功能时添加。
+另开终端访问 `http://localhost:8080/actuator/health` 检查服务。结束时执行 `docker compose down`；PostgreSQL 数据卷会保留。`local` 配置中的密码仅用于本机演示；其他环境需提供 `DB_URL`、`DB_USER`、`DB_PASSWORD` 和 `KAFKA_BOOTSTRAP_SERVERS` 环境变量。API 仅绑定到本机回环地址；开发入金接口只在 `local` profile 中注册。
+
+运行 PostgreSQL 集成测试：
+
+```sh
+mvn test
+```
+
+测试使用 Testcontainers 启动临时 PostgreSQL 数据库。
 
 ## 项目提案
 
@@ -45,7 +53,7 @@ SPRING_PROFILES_ACTIVE=local mvn spring-boot:run
 | 用途 | 选择 | 学习重点 |
 | --- | --- | --- |
 | 后端 | Java 17、Spring Boot、Maven | 从零搭建、分层、参数校验、异常处理 |
-| 数据 | PostgreSQL、Flyway | 事务、行锁、唯一约束、迁移 |
+| 数据访问 | MyBatis、PostgreSQL、Flyway | 明确 SQL、事务、行锁、唯一约束、迁移 |
 | 消息 | Kafka、Spring for Apache Kafka | Outbox、至少一次投递、重复消费、重试与死信 |
 | 本地运行 | Docker Compose | 一条命令启动依赖与服务 |
 | 测试 | JUnit 5、Spring Boot Test、Testcontainers | 真实 PostgreSQL/Kafka 上的并发与故障测试 |
@@ -95,14 +103,17 @@ Outbox 发布器在事务提交后发送事件，收到 Kafka 确认再标记已
 
 | 方法与路径 | 功能 |
 | --- | --- |
-| `POST /accounts` | 创建零余额账户 |
-| `GET /accounts/{id}` | 查询账户和余额 |
-| `GET /accounts/{id}/ledger` | 分页查询账本流水 |
-| `POST /fx/quotes` | 为跨币种转账创建限时报价，返回到账金额、汇率和报价 ID |
-| `POST /transfers` | 发起同币种或跨币种转账；请求头包含 `Idempotency-Key`，跨币种时提供报价 ID |
-| `GET /transfers/{id}` | 查询转账结果 |
+| `POST /accounts` | **已实现**：创建 HKD、USD 或 JPY 零余额账户 |
+| `GET /accounts/{id}` | **已实现**：查询账户和余额 |
+| `GET /accounts/{id}/ledger` | **已实现**：分页查询账本流水，默认 50 条、最多 100 条 |
+| `POST /dev/accounts/{id}/deposits` | **已实现（仅 local）**：用幂等键从开发系统账户入金，金额为最小货币单位 |
+| `POST /fx/quotes` | 计划中：为跨币种转账创建限时报价 |
+| `POST /transfers` | **已实现同币种版本**：请求头包含 `Idempotency-Key`；请求体提供来源/目标账户、币种和最小单位金额。跨币种版本计划中 |
+| `GET /transfers/{id}` | **已实现**：查询转账结果 |
 | `POST /reconciliations` | 管理员触发当前账务状态对账 |
 | `GET /reconciliations/{id}` | 查看对账报告 |
+
+例：创建账户 `POST /accounts`，请求体 `{"currency":"HKD"}`；入金 `POST /dev/accounts/{id}/deposits`，请求头 `Idempotency-Key: deposit-001`，请求体 `{"amountMinor":10000}`；转账 `POST /transfers`，请求头 `Idempotency-Key: transfer-001`，请求体 `{"fromAccountId":"...","toAccountId":"...","currency":"HKD","amountMinor":2500}`。余额不足时响应会包含 `status: FAILED` 和 `failureCode: INSUFFICIENT_FUNDS`，且不会写入分录。
 
 API 需有输入校验、明确的错误码、基本身份认证及账户访问控制；管理员接口与普通账户接口分权。日志不记录认证凭据或完整敏感资料，配置中的密钥不提交到仓库。
 
