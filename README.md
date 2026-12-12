@@ -4,7 +4,7 @@
 
 ## Current Status and Local Run
 
-Account creation, local development deposits, same-currency transfers, idempotency keys, ledger reads, and Flyway database migrations are implemented. FX quotes, Kafka Outbox, and reconciliation remain planned work.
+Account creation, local development deposits, same- and cross-currency transfers, FX quotes, idempotency keys, ledger reads, account ownership checks, OIDC/JWT authentication, and Flyway database migrations are implemented. Kafka Outbox and reconciliation remain planned work.
 
 Requires Java 17, Maven, and a running Docker daemon. From this directory, run:
 
@@ -13,7 +13,9 @@ docker compose up --wait
 SPRING_PROFILES_ACTIVE=local mvn spring-boot:run
 ```
 
-Check `http://localhost:8080/actuator/health` in another terminal. Run `docker compose down` to stop the dependencies; the PostgreSQL volume is retained. The password in the `local` profile is only for local development. Other environments must provide `DB_URL`, `DB_USER`, `DB_PASSWORD`, and `KAFKA_BOOTSTRAP_SERVERS`. The API binds to the loopback address, and the development deposit endpoint is registered only with the `local` profile.
+Check `http://localhost:8080/actuator/health` in another terminal. Run `docker compose down` to stop the dependencies; the PostgreSQL volume is retained. The password in the `local` profile is only for local development. The API binds to the loopback address, and the development deposit endpoint is registered only with the `local` profile. Local profile requests are unauthenticated for development and share a demo identity; do not expose this profile to a network.
+
+For non-local runs, set `DB_URL`, `DB_USER`, `DB_PASSWORD`, `KAFKA_BOOTSTRAP_SERVERS`, `OIDC_ISSUER_URI`, and `OIDC_AUDIENCE`. The service validates JWT signature, issuer, expiry, and audience; account ownership is scoped to the token subject (`sub`). To request live-provider FX quotes, also set `FX_API_KEY` for CurrencyAPI. Without it, quote creation fails rather than silently using a demo rate.
 
 Run the PostgreSQL integration tests with:
 
@@ -33,7 +35,7 @@ The project does not connect to a real bank or payment network and does not hand
 
 **Core flow:** Create zero-balance accounts → prepare balances with development-only seed data → obtain an FX quote for a cross-currency transfer → submit a transfer → inspect balances and ledger entries → create an asynchronous notification through Kafka → run end-of-day reconciliation and inspect discrepancies.
 
-The project simulates **transfers and FX conversion between accounts in one system**. The first release supports HKD, USD, and JPY, using preconfigured demonstration rates rather than live market data. Interbank settlement, FPS integration, external FX execution, spreads and fees, loans, KYC/AML decisions, and real email/SMS delivery are out of scope. Reconciliation initially checks this system's balance snapshots, ledger, and transfer records; it does not claim to reconcile with an external clearing institution.
+The project simulates **transfers and FX conversion between accounts in one system**. The first release supports HKD, USD, and JPY, requesting rates from CurrencyAPI when an API key is configured. These are provider reference rates, not executable interbank prices; the provider's plan determines update frequency. The application rejects rates older than five minutes and fixes each accepted rate into a quote valid for 30 seconds. Interbank settlement, FPS integration, external FX execution, spreads and fees, loans, KYC/AML decisions, and real email/SMS delivery are out of scope. Reconciliation initially checks this system's balance snapshots, ledger, and transfer records; it does not claim to reconcile with an external clearing institution.
 
 ### Required Business Rules
 
@@ -78,7 +80,7 @@ End-of-day reconciliation --> compare accounts, transfers, ledger_entries --> di
 ### Core Data
 
 - `accounts`: Account, currency, balance snapshot, status, and customer/system type. New accounts start at zero.
-- `fx_quotes`: Source and destination accounts, source and destination amounts, rate, expiry, and usage state; generated from preconfigured demonstration rates.
+- `fx_quotes`: Source and destination accounts, source and destination amounts, rate, provider and fetch time, expiry, and usage state.
 - `transfers`: Both accounts, currencies and amounts, quote reference, status, caller, idempotency key, request hash, and timestamps.
 - `ledger_entries`: Accounting transaction (opening or transfer), account, currency, and signed amount; two for a same-currency transfer, four for a cross-currency transfer.
 - `outbox_events`: Events committed with transfers and their publishing state.
@@ -107,15 +109,15 @@ At the end of the day, inspect current accounting state: each successful transfe
 | `GET /accounts/{id}` | **Implemented:** read account and balance |
 | `GET /accounts/{id}/ledger` | **Implemented:** page ledger entries, 50 by default and up to 100 |
 | `POST /dev/accounts/{id}/deposits` | **Implemented (local only):** deposit from a development system account with an idempotency key; amount uses minor units |
-| `POST /fx/quotes` | Planned: create a time-limited quote for a cross-currency transfer |
-| `POST /transfers` | **Same-currency version implemented:** include `Idempotency-Key`, source and destination account IDs, currency, and amount in minor units. FX support is planned |
+| `POST /fx/quotes` | **Implemented:** create a time-limited quote using a recent provider rate |
+| `POST /transfers` | **Implemented:** same-currency or quoted cross-currency transfer; include `Idempotency-Key`, source and destination account IDs, currency, and amount in minor units; FX requests also include `quoteId` |
 | `GET /transfers/{id}` | **Implemented:** read transfer result |
 | `POST /reconciliations` | Let an administrator reconcile current accounting state |
 | `GET /reconciliations/{id}` | Read a reconciliation report |
 
 Example: create an account with `POST /accounts` and `{"currency":"HKD"}`; deposit to `POST /dev/accounts/{id}/deposits` with `Idempotency-Key: deposit-001` and `{"amountMinor":10000}`; transfer with `POST /transfers`, `Idempotency-Key: transfer-001`, and `{"fromAccountId":"...","toAccountId":"...","currency":"HKD","amountMinor":2500}`. Insufficient funds return `status: FAILED` with `failureCode: INSUFFICIENT_FUNDS` and create no ledger entries.
 
-The API needs input validation, clear error codes, basic authentication, and account-level access control. Administrator operations are separate from customer operations. Logs must omit credentials and complete sensitive data; secrets must not be committed to the repository.
+The API uses OIDC bearer JWTs and scopes customer account access to the authenticated subject. Administrator operations are separate from customer operations. Logs must omit credentials and complete sensitive data; secrets must not be committed to the repository.
 
 ## 12-Week Delivery Plan
 

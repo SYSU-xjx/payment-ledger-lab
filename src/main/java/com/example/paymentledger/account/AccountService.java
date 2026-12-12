@@ -13,13 +13,13 @@ public class AccountService {
     }
 
     @Transactional
-    public Account create(String currency) {
-        return accounts.create(UUID.randomUUID(), currency);
+    public Account create(String ownerId, String currency) {
+        return accounts.create(UUID.randomUUID(), ownerId, currency);
     }
 
     @Transactional(readOnly = true)
-    public Account get(UUID id) {
-        Account account = accounts.findCustomer(id);
+    public Account get(String ownerId, UUID id) {
+        Account account = accounts.findCustomer(id, ownerId);
         if (account == null) throw new AccountNotFoundException(id);
         return account;
     }

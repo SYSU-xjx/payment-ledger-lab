@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.security.core.Authentication;
 
 @RestController
 @RequestMapping("/accounts")
@@ -26,13 +27,13 @@ public class AccountController {
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    public Account create(@Valid @RequestBody CreateAccountRequest request) {
-        return service.create(request.currency());
+    public Account create(Authentication authentication, @Valid @RequestBody CreateAccountRequest request) {
+        return service.create(authentication.getName(), request.currency());
     }
 
     @GetMapping("/{id}")
-    public Account get(@PathVariable UUID id) {
-        return service.get(id);
+    public Account get(Authentication authentication, @PathVariable UUID id) {
+        return service.get(authentication.getName(), id);
     }
 
     public record CreateAccountRequest(

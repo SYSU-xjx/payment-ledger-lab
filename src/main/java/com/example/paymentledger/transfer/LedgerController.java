@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.security.core.Authentication;
 
 @RestController
 @RequestMapping("/accounts/{accountId}/ledger")
@@ -23,9 +24,10 @@ public class LedgerController {
 
     @GetMapping
     public List<LedgerMapper.LedgerEntry> list(
+            Authentication authentication,
             @PathVariable UUID accountId,
             @RequestParam(defaultValue = "50") @Min(1) @Max(100) int limit,
             @RequestParam(defaultValue = "0") @Min(0) int offset) {
-        return transfers.ledger(accountId, limit, offset);
+        return transfers.ledger(authentication.getName(), accountId, limit, offset);
     }
 }

@@ -4,7 +4,7 @@
 
 ## 当前进度与运行
 
-已实现账户开户、开发环境入金、同币种转账、幂等键、账本查询和 Flyway 数据库迁移。跨币种报价、Kafka Outbox 和对账仍是后续阶段。
+已实现账户开户、开发环境入金、同币种及跨币种转账、外汇报价、幂等键、账本查询、账户归属校验、OIDC/JWT 身份认证和 Flyway 数据库迁移。Kafka Outbox 和对账仍是后续阶段。
 
 需要 Java 17、Maven 和运行中的 Docker。进入本目录后执行：
 
@@ -13,7 +13,9 @@ docker compose up --wait
 SPRING_PROFILES_ACTIVE=local mvn spring-boot:run
 ```
 
-另开终端访问 `http://localhost:8080/actuator/health` 检查服务。结束时执行 `docker compose down`；PostgreSQL 数据卷会保留。`local` 配置中的密码仅用于本机演示；其他环境需提供 `DB_URL`、`DB_USER`、`DB_PASSWORD` 和 `KAFKA_BOOTSTRAP_SERVERS` 环境变量。API 仅绑定到本机回环地址；开发入金接口只在 `local` profile 中注册。
+另开终端访问 `http://localhost:8080/actuator/health` 检查服务。结束时执行 `docker compose down`；PostgreSQL 数据卷会保留。`local` 配置中的密码仅用于本机演示；API 仅绑定到本机回环地址，开发入金接口只在 `local` profile 中注册。`local` profile 为开发方便关闭了身份认证，所有本地请求共用演示身份，请勿将此 profile 暴露到网络。
+
+非 `local` 环境需配置 `DB_URL`、`DB_USER`、`DB_PASSWORD`、`KAFKA_BOOTSTRAP_SERVERS`、`OIDC_ISSUER_URI` 和 `OIDC_AUDIENCE`。服务会验证 JWT 签名、issuer、有效期及 audience，并按令牌的 `sub` 隔离账户。若要请求 CurrencyAPI 外汇报价，还需设置 `FX_API_KEY`；未配置密钥时，报价接口会报错，不会回退到模拟汇率。
 
 运行 PostgreSQL 集成测试：
 
@@ -33,7 +35,7 @@ mvn test
 
 **核心流程**：创建零余额账户 → 使用仅限开发环境的初始化数据准备余额 → 跨币种转账前获取外汇报价 → 提交账户间转账 → 查询余额与流水 → Kafka 异步生成通知 → 执行日终对账并查看差异。
 
-本项目模拟**同一系统内、允许不同币种的账户间转账和外汇兑换**。首版支持 HKD、USD、JPY，汇率来自预置的模拟数据，不接入真实行情。跨行清算、FPS 接入、外部换汇执行、汇率点差与手续费、贷款、KYC/AML 决策和真实短信/邮件发送不在首版范围内。日终对账首先检查本系统的账户余额快照、账本和转账记录是否一致；它不声称完成了与外部清算机构的对账。
+本项目模拟**同一系统内、允许不同币种的账户间转账和外汇兑换**。首版支持 HKD、USD、JPY；配置 API key 后会向 CurrencyAPI 请求参考汇率。它不是可执行的银行间成交价，更新频率取决于供应商套餐。应用拒绝超过 5 分钟的报价数据，并将通过校验的汇率锁定在有效期 30 秒的报价中。跨行清算、FPS 接入、外部换汇执行、汇率点差与手续费、贷款、KYC/AML 决策和真实短信/邮件发送不在首版范围内。日终对账首先检查本系统的账户余额快照、账本和转账记录是否一致；它不声称完成了与外部清算机构的对账。
 
 ### 必须满足的业务规则
 
@@ -78,7 +80,7 @@ MySQL 也能用事务、行锁和唯一约束完成本项目，资金正确性�
 ### 核心数据
 
 - `accounts`：账户、币种、可用余额快照、状态及普通/系统账户类型。新账户余额为零。
-- `fx_quotes`：来源及目标账户、转出及到账金额、汇率、有效期和使用状态；由预置模拟汇率生成。
+- `fx_quotes`：来源及目标账户、转出及到账金额、汇率、数据源、抓取时间、有效期和使用状态。
 - `transfers`：转账双方、各自币种与金额、报价引用、状态、调用方、幂等键、请求摘要及时间。
 - `ledger_entries`：所属账务交易（开户或转账）、账户、币种及带正负号的金额；同币种转账两条，跨币种转账四条。
 - `outbox_events`：与转账一起提交的待发布事件及发布状态。
@@ -107,15 +109,15 @@ Outbox 发布器在事务提交后发送事件，收到 Kafka 确认再标记已
 | `GET /accounts/{id}` | **已实现**：查询账户和余额 |
 | `GET /accounts/{id}/ledger` | **已实现**：分页查询账本流水，默认 50 条、最多 100 条 |
 | `POST /dev/accounts/{id}/deposits` | **已实现（仅 local）**：用幂等键从开发系统账户入金，金额为最小货币单位 |
-| `POST /fx/quotes` | 计划中：为跨币种转账创建限时报价 |
-| `POST /transfers` | **已实现同币种版本**：请求头包含 `Idempotency-Key`；请求体提供来源/目标账户、币种和最小单位金额。跨币种版本计划中 |
+| `POST /fx/quotes` | **已实现**：使用近期供应商汇率创建限时报价 |
+| `POST /transfers` | **已实现**：支持同币种转账或使用报价的跨币种转账；请求头包含 `Idempotency-Key`，请求体提供来源/目标账户、币种和最小单位金额；跨币种请求还需 `quoteId` |
 | `GET /transfers/{id}` | **已实现**：查询转账结果 |
 | `POST /reconciliations` | 管理员触发当前账务状态对账 |
 | `GET /reconciliations/{id}` | 查看对账报告 |
 
 例：创建账户 `POST /accounts`，请求体 `{"currency":"HKD"}`；入金 `POST /dev/accounts/{id}/deposits`，请求头 `Idempotency-Key: deposit-001`，请求体 `{"amountMinor":10000}`；转账 `POST /transfers`，请求头 `Idempotency-Key: transfer-001`，请求体 `{"fromAccountId":"...","toAccountId":"...","currency":"HKD","amountMinor":2500}`。余额不足时响应会包含 `status: FAILED` 和 `failureCode: INSUFFICIENT_FUNDS`，且不会写入分录。
 
-API 需有输入校验、明确的错误码、基本身份认证及账户访问控制；管理员接口与普通账户接口分权。日志不记录认证凭据或完整敏感资料，配置中的密钥不提交到仓库。
+API 使用 OIDC Bearer JWT，并按已认证用户的 subject 隔离账户；管理员接口与普通账户接口分权。日志不记录认证凭据或完整敏感资料，配置中的密钥不提交到仓库。
 
 ## 12 周交付计划
 

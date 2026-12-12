@@ -3,6 +3,7 @@ package com.example.paymentledger;
 import com.example.paymentledger.account.AccountNotFoundException;
 import com.example.paymentledger.transfer.IdempotencyConflictException;
 import com.example.paymentledger.transfer.TransferNotFoundException;
+import com.example.paymentledger.fx.FxProviderUnavailableException;
 import jakarta.validation.ConstraintViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -20,6 +21,11 @@ public class ApiExceptionHandler {
     @ExceptionHandler(IdempotencyConflictException.class)
     public ResponseEntity<ApiError> conflict(RuntimeException exception) {
         return ResponseEntity.status(HttpStatus.CONFLICT).body(new ApiError(exception.getMessage()));
+    }
+
+    @ExceptionHandler(FxProviderUnavailableException.class)
+    public ResponseEntity<ApiError> serviceUnavailable(RuntimeException exception) {
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(new ApiError(exception.getMessage()));
     }
 
     @ExceptionHandler({IllegalArgumentException.class, ConstraintViolationException.class,

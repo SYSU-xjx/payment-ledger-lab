@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.validation.annotation.Validated;
+import org.springframework.security.core.Authentication;
 
 @RestController
 @RequestMapping("/dev/accounts")
@@ -31,10 +32,11 @@ public class DevDepositController {
 
     @PostMapping("/{id}/deposits")
     @ResponseStatus(HttpStatus.CREATED)
-    public TransferResult deposit(@PathVariable UUID id,
+    public TransferResult deposit(Authentication authentication,
+                                  @PathVariable UUID id,
                                   @RequestHeader("Idempotency-Key") @NotBlank @Size(max = 128) String key,
                                   @Valid @RequestBody DepositRequest request) {
-        return transfers.deposit(id, key, request.amountMinor());
+        return transfers.deposit(authentication.getName(), id, key, request.amountMinor());
     }
 
     public record DepositRequest(@Positive long amountMinor) {}

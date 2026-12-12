@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.security.core.Authentication;
 
 @RestController
 @RequestMapping("/transfers")
@@ -27,20 +28,22 @@ public class TransferController {
     }
 
     @PostMapping
-    public TransferResult transfer(@RequestHeader("Idempotency-Key") @NotBlank @Size(max = 128) String key,
+    public TransferResult transfer(Authentication authentication,
+                                   @RequestHeader("Idempotency-Key") @NotBlank @Size(max = 128) String key,
                                    @Valid @RequestBody TransferRequest request) {
-        return transfers.transfer(key, request.fromAccountId(), request.toAccountId(),
-                request.currency(), request.amountMinor());
+        return transfers.transfer(authentication.getName(), key, request.fromAccountId(), request.toAccountId(),
+                request.currency(), request.amountMinor(), request.fxQuoteId());
     }
 
     @GetMapping("/{id}")
-    public TransferResult get(@PathVariable UUID id) {
-        return transfers.get(id);
+    public TransferResult get(Authentication authentication, @PathVariable UUID id) {
+        return transfers.get(authentication.getName(), id);
     }
 
     public record TransferRequest(
             @NotNull UUID fromAccountId,
             @NotNull UUID toAccountId,
             @NotBlank @Pattern(regexp = "HKD|USD|JPY") String currency,
-            @Positive long amountMinor) {}
+            @Positive long amountMinor,
+            UUID fxQuoteId) {}
 }

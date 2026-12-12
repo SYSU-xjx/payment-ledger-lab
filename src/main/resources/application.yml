@@ -21,3 +21,13 @@ mybatis:
   configuration:
     map-underscore-to-camel-case: true
     arg-name-based-constructor-auto-mapping: true
+
+app:
+  security:
+    issuer-uri: ${OIDC_ISSUER_URI:}
+    audience: ${OIDC_AUDIENCE:payment-ledger-api}
+  fx:
+    base-url: ${FX_API_BASE_URL:https://api.currencyapi.com/v3}
+    api-key: ${FX_API_KEY:}
+    quote-ttl: 30s
+    max-rate-age: 5m
